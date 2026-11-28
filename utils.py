@@ -2587,14 +2587,26 @@ REPLACED_SUBTITLES_DIRNAME = "replaced-subtitles-during-subservient-run"
 _REPLACED_STATE_FILE = Path(__file__).resolve().parent / ".replaced_subtitles_state.json"
 
 
+def _current_run_id():
+    """run_counter from .config; decisions made in an earlier run must never silence the question in a new run."""
+    try:
+        for line in (Path(__file__).resolve().parent / '.config').read_text(encoding='utf-8').splitlines():
+            if line.strip().lower().startswith('run_counter') and '=' in line:
+                return line.split('=', 1)[1].strip()
+    except OSError:
+        pass
+    return None
+
+
 def load_replaced_state():
     """State shared between acquisition and synchronisation: {'decisions': {folder: action}, 'backups': [dir, ...]}."""
     import json
     state = {'decisions': {}, 'backups': []}
     try:
         data = json.loads(_REPLACED_STATE_FILE.read_text(encoding='utf-8'))
-        state['decisions'] = dict(data.get('decisions', {}))
         state['backups'] = list(data.get('backups', []))
+        if data.get('run') == _current_run_id():
+            state['decisions'] = dict(data.get('decisions', {}))
     except (OSError, ValueError):
         pass
     return state
@@ -2603,7 +2615,8 @@ def load_replaced_state():
 def save_replaced_state(state):
     import json
     try:
-        _REPLACED_STATE_FILE.write_text(json.dumps(state, indent=2), encoding='utf-8')
+        payload = dict(state, run=_current_run_id())
+        _REPLACED_STATE_FILE.write_text(json.dumps(payload, indent=2), encoding='utf-8')
     except OSError:
         pass
 
