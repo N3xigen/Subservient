@@ -4472,10 +4472,11 @@ def handle_replaced_subtitle_backups():
     for b in backups:
         count = len(list(b.glob('*.srt')))
         print_and_log(f"   - {b} ({count} file(s))")
-    print_and_log("\n  1) Keep the backup folders (e.g. to check things manually)")
-    print_and_log("  2) Delete all backup folders")
+    print_and_log("")
+    print_and_log(f"  {Fore.GREEN}1{Style.RESET_ALL} = Keep the backup folders (e.g. to check things manually)")
+    print_and_log(f"  {Fore.RED}2{Style.RESET_ALL} = Delete all backup folders\n")
     while True:
-        choice = input_and_log("Choose an option (1-2): ").strip()
+        choice = input_and_log(f"{Fore.LIGHTYELLOW_EX}Make a choice:{Style.RESET_ALL} ").strip()
         if choice in ('1', '2'):
             break
     if choice == '2':

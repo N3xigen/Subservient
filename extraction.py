@@ -1845,12 +1845,13 @@ def offer_loose_subtitle_renames(all_folders):
     if not renames:
         return
     print_and_log(f"\n{ext_tag()} {Fore.YELLOW}Found {len(renames)} existing subtitle(s) whose name differs slightly from the video name:{Style.RESET_ALL}")
+    print_and_log("")
     for src, dst, _ in renames[:5]:
-        print_and_log(f"  {src.name}\n    -> {dst.name}")
+        print_and_log(f"  {Fore.WHITE}{src.name}{Style.RESET_ALL}\n    {Fore.CYAN}->{Style.RESET_ALL} {Fore.GREEN}{dst.name}{Style.RESET_ALL}")
     if len(renames) > 5:
-        print_and_log(f"  ... and {len(renames) - 5} more")
-    print_and_log("Without renaming they are not recognised and would be removed during cleanup.")
-    answer = input("Rename them to the standard format? (Y/n): ").strip().lower()
+        print_and_log(f"  {Style.DIM}... and {len(renames) - 5} more{Style.RESET_ALL}")
+    print_and_log(f"\n{Fore.WHITE}Without renaming they are not recognised and would be removed during cleanup.{Style.RESET_ALL}\n")
+    answer = input(f"{Fore.LIGHTYELLOW_EX}Rename them to the standard format? (Y/n):{Style.RESET_ALL} ").strip().lower()
     log(f"Rename loose subtitles prompt: {answer or 'y'}")
     if answer in ('n', 'no'):
         return

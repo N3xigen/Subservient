@@ -3082,15 +3082,15 @@ def _resolve_replace_conflicts(subtitle_item, lang, episode_dirs, folder_season,
         by_lang[l] = by_lang.get(l, 0) + 1
     overview = ", ".join(f"{l.upper()}: {n}" for l, n in sorted(by_lang.items()))
     print_and_log(f"\n{acq_tag()} {Fore.YELLOW}{subtitle_item.name} contains subtitles for languages that already have synchronized subtitles ({overview} episode(s)).{Style.RESET_ALL}")
-    print_and_log("Is it intended that the subtitles from this folder replace the existing synchronized subtitles?")
-    print_and_log("  1) Yes - move the current synced subtitles to a backup folder next to them and replace them (recommended)")
-    print_and_log("  2) Yes - permanently delete the current synced subtitles and replace them")
-    print_and_log("  3) No  - keep the existing subtitles and delete this subtitle folder")
-    print_and_log("  4) No  - keep the existing subtitles, leave the folder and only use it for missing episodes")
+    print_and_log(f"{Fore.WHITE}Is it intended that the subtitles from this folder replace the existing synchronized subtitles?{Style.RESET_ALL}\n")
+    print_and_log(f"  {Fore.GREEN}1{Style.RESET_ALL} = Yes, move the current synced subtitles to a backup folder next to them and replace them {Fore.GREEN}(recommended){Style.RESET_ALL}")
+    print_and_log(f"  {Fore.RED}2{Style.RESET_ALL} = Yes, permanently delete the current synced subtitles and replace them")
+    print_and_log(f"  {Fore.YELLOW}3{Style.RESET_ALL} = No, keep the existing subtitles and delete this subtitle folder")
+    print_and_log(f"  {Fore.CYAN}4{Style.RESET_ALL} = No, keep the existing subtitles, leave the folder and only use it for missing episodes\n")
     while True:
-        choice = input_and_log("Choose an option (1-4): ").strip()
+        choice = input_and_log(f"{Fore.LIGHTYELLOW_EX}Make a choice:{Style.RESET_ALL} ").strip()
         if choice == '2':
-            confirm = input_and_log(f"This permanently deletes {len(conflicts)} synchronized subtitle(s). Are you sure? (y/N): ").strip().lower()
+            confirm = input_and_log(f"{Fore.RED}This permanently deletes {len(conflicts)} synchronized subtitle(s). Are you sure? (y/N):{Style.RESET_ALL} ").strip().lower()
             if confirm not in ('y', 'yes'):
                 continue
         if choice in ('1', '2', '3', '4'):
