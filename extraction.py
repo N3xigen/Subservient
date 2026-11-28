@@ -304,7 +304,7 @@ def print_movie_header(movie_name, idx, total):
     print(bar.ljust(79), end='\n')
 def run_extraction_with_progress(cmd, output_path, total_subtitles, current_sub):
     """Run subtitle extraction command with progress display."""
-    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace')
     start_time = time.time()
     
     def update_progress():
@@ -343,7 +343,7 @@ def order_tracks_by_priority(track_ids, track_lang_map, priority_langs):
 
 def run_remux_with_progress(cmd, temp_path, orig_size):
     """Run video remux command with file size-based progress bar."""
-    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace')
     percent = [0]
     stop_flag = [False]
     def progress_thread():
