@@ -3750,8 +3750,8 @@ def validate_subtitle_folders_in_directory(video_folder: Path, video_files: list
     
     for item in video_folder.iterdir():
         item_name_lower = item.name.lower()
-
-        # Check for packed archives that look like subtitle folders (before other checks)
+        if item_name_lower.startswith('temp_extract_'):
+            continue  # Subservient's own temporary extraction directory that look like subtitle folders (before other checks)
         if item.is_file():
             # Build the full lowercased name and check for any packed extension
             _is_packed = False
@@ -4122,6 +4122,46 @@ def get_total_available_candidates(movie_path: Path, lang: str, jwt_token: str) 
     except Exception:
         return 0
 
+def _list_subtitle_folder_candidates(folder: Path, skip_dirs: set) -> list:
+    """Everything in a season folder that looks like a subtitle folder/archive (correctly named or not)."""
+    candidates = []
+    for item in sorted(folder.iterdir()):
+        name = item.name.lower()
+        if name.startswith('temp_extract_'):
+            continue
+        if item.is_dir() and name not in skip_dirs:
+            candidates.append(item)
+        elif item.is_file() and name.endswith(('.zip', '.rar')):
+            candidates.append(item)
+    return candidates
+
+
+def _handle_all_subtitle_folders_upfront(all_folders: list, skip_dirs: set):
+    """Show every season's subtitle folders in one overview, then handle all of them before acquisition starts."""
+    import shutil
+    # Leftovers of an interrupted extraction are Subservient's own temp dirs, never real subtitle folders
+    for folder, _ in all_folders:
+        for item in folder.iterdir():
+            if item.is_dir() and item.name.lower().startswith('temp_extract_'):
+                shutil.rmtree(item, ignore_errors=True)
+
+    found = [(folder, video_files, _list_subtitle_folder_candidates(folder, skip_dirs)) for folder, video_files in all_folders]
+    found = [entry for entry in found if entry[2]]
+    if not found:
+        return
+    clear_and_print_ascii(BANNER_LINE)
+    total = sum(len(c) for _, _, c in found)
+    print_and_log(f"{acq_tag()} {Fore.CYAN}Detected {total} subtitle folder(s) in {len(found)} of {len(all_folders)} season folder(s):{Style.RESET_ALL}\n")
+    for folder, _, candidates in found:
+        print_and_log(f"  {Fore.YELLOW}{folder.name}{Style.RESET_ALL}")
+        for item in candidates:
+            print_and_log(f"    - {item.name}")
+    print_and_log(f"\n{Fore.WHITE}All of them are handled now, before any downloads start. Afterwards only missing subtitles are downloaded.{Style.RESET_ALL}\n")
+    input_and_log(f"{Fore.LIGHTYELLOW_EX}Press Enter to continue...{Style.RESET_ALL} ")
+    for folder, video_files, _ in found:
+        validate_subtitle_folders_in_directory(folder, video_files)
+
+
 def main():
     clear_and_print_ascii(BANNER_LINE)
     print_and_log(f"{acq_tag()} -> Getting JWT token...")
@@ -4154,12 +4194,7 @@ def main():
                 all_folders.append((folder, video_files))
     total_videos = sum(len(v) for _, v in all_folders) or 1
     if SERIES_MODE:
-        folders_with_subs = [(f, v) for f, v in all_folders if any(
-            re.match(r'subtitles\.s\d{1,2}(\.|$)', item.name, re.IGNORECASE) for item in f.iterdir())]
-        if folders_with_subs:
-            print_and_log(f"{acq_tag()} {Fore.CYAN}Subtitle folders found in {len(folders_with_subs)} of {len(all_folders)} season folder(s). Handling all of them before any downloads start...{Style.RESET_ALL}")
-        for folder, video_files in folders_with_subs:
-            validate_subtitle_folders_in_directory(folder, video_files)
+        _handle_all_subtitle_folders_upfront(all_folders, skip_dirs)
     idx = 1
     for folder, video_files in all_folders:
         processed = process_folder(folder, scanned_folders, jwt_token, skipped_movies, idx_offset=idx-1, total_videos=total_videos)

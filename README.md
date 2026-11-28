@@ -1,4 +1,4 @@
-﻿# 🎬 Subservient - The AI Subtitle Synchronizer
+# 🎬 Subservient - The AI Subtitle Synchronizer
 
 <div align="center">
 
@@ -1836,7 +1836,7 @@ Here are some common issues and solutions to help you get Subservient up and run
 
 | Date | Version | Feature | Description |
 |------|---------|---------|-------------|
-| 🚀 **2026-11-28** | v0.89.8 | Subtitle Folder Prompt Fix | The "replace existing synced subtitles?" question is no longer silenced by a decision from an earlier run |
+| 🚀 **2026-11-28** | v0.89.8 | Subtitle Folder Prompt Fix | The "replace existing synced subtitles?" question is no longer silenced by a decision from an earlier run; subtitle folders with any name in every season are now detected up front (overview screen), and leftover temp_extract folders no longer cause a double question |
 | 🚀 **2026-11-28** | v0.89.7 | Subtitle Folder Overhaul | Loosely named existing subtitles (e.g. `<video>-RESYNC.eng.srt`) are recognised and can be renamed to the standard format, all subtitle folders are handled up front before any downloads, and a subtitle folder can replace existing synced subtitles (with backup, delete or keep options and an end-of-run backup cleanup prompt) |
 | 🚀 **2026-10-19** | v0.89.6 | Smarter Search & Faster Downloads | Wanted-language subtitle tracks are tried first during extraction, candidates are ordered by how well they match the video, IMDb-led title cleaning (no more 'The Last' for 'The Last Kingdom'), faster back-to-back downloads and one screen per video |
 | 🚀 **2026-10-17** | v0.89.5 | Track Repair & Audio Preservation | Intelligent Track Repair with Quick Track Removal and Change Default Audio Track, original audio is no longer dropped for being outside your language list, and remuxes are validated before the original is replaced |
