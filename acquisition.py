@@ -3019,6 +3019,102 @@ def _get_next_p_number(video_folder: Path, lang: str, episode_sxxexx: str) -> in
             indices.append(int(m.group(1)))
     return max(indices, default=0) + 1
 
+def _quiet_episode_sxxexx(episode_folder: Path, folder_season: str):
+    """Same episode-code resolution as the extraction loop, but without errors/exit."""
+    code = extract_sxxexx_code(episode_folder.name) or extract_sxxexx_code(episode_folder.parent.name)
+    if code:
+        return code
+    m = re.search(r'episode\s*(\d{1,2})', episode_folder.name, re.IGNORECASE) or \
+        re.search(r'episode\s*(\d{1,2})', episode_folder.parent.name, re.IGNORECASE)
+    if m:
+        return f"{folder_season}E{int(m.group(1)):02d}"
+    loose = _find_episode_number_loosely(episode_folder.name) or _find_episode_number_loosely(episode_folder.parent.name)
+    return f"{folder_season}E{loose:02d}" if loose else None
+
+
+def _delete_subtitle_folder_item(item: Path):
+    import shutil
+    try:
+        if item.is_dir():
+            shutil.rmtree(item)
+        else:
+            item.unlink()
+        print_and_log(f"{acq_tag()} {Fore.GREEN}Removed subtitle folder {item.name}{Style.RESET_ALL}")
+    except Exception as e:
+        print_and_log(f"{acq_tag()} {Fore.RED}Could not remove {item.name}: {e}{Style.RESET_ALL}")
+
+
+def _resolve_replace_conflicts(subtitle_item, lang, episode_dirs, folder_season, video_folder, video_files):
+    """
+    If the subtitle folder covers languages for which synchronized subtitles already exist, ask what to do.
+    Returns 'delete_folder' when the folder must be discarded, otherwise 'continue' (existing subs may have
+    been moved to a backup folder or removed so the folder contents can replace them).
+    """
+    from utils import load_replaced_state, save_replaced_state, backup_synced_subtitle
+
+    state = load_replaced_state()
+    key = str(subtitle_item)
+    if key in state['decisions']:
+        return 'continue'
+
+    configured = [l.lower() for l in LANGUAGES]
+    conflicts = []
+    for episode_folder in episode_dirs:
+        code = _quiet_episode_sxxexx(episode_folder, folder_season)
+        video = next((v for v in video_files if code and extract_sxxexx_code(v.name) == code), None)
+        if not video:
+            continue
+        if lang is not None:
+            langs = [lang.lower()]
+        else:
+            langs = {(detect_language_from_filename(f.name) or '').lower() for f in episode_folder.glob('*.srt')}
+            langs = [l for l in configured if l in langs]
+        for l in langs:
+            existing = video_folder / f"{video.stem}.{l}.srt"
+            if existing.exists():
+                conflicts.append((existing, l))
+
+    if not conflicts:
+        return 'continue'
+
+    by_lang = {}
+    for _, l in conflicts:
+        by_lang[l] = by_lang.get(l, 0) + 1
+    overview = ", ".join(f"{l.upper()}: {n}" for l, n in sorted(by_lang.items()))
+    print_and_log(f"\n{acq_tag()} {Fore.YELLOW}{subtitle_item.name} contains subtitles for languages that already have synchronized subtitles ({overview} episode(s)).{Style.RESET_ALL}")
+    print_and_log("Is it intended that the subtitles from this folder replace the existing synchronized subtitles?")
+    print_and_log("  1) Yes - move the current synced subtitles to a backup folder next to them and replace them (recommended)")
+    print_and_log("  2) Yes - permanently delete the current synced subtitles and replace them")
+    print_and_log("  3) No  - keep the existing subtitles and delete this subtitle folder")
+    print_and_log("  4) No  - keep the existing subtitles, leave the folder and only use it for missing episodes")
+    while True:
+        choice = input_and_log("Choose an option (1-4): ").strip()
+        if choice == '2':
+            confirm = input_and_log(f"This permanently deletes {len(conflicts)} synchronized subtitle(s). Are you sure? (y/N): ").strip().lower()
+            if confirm not in ('y', 'yes'):
+                continue
+        if choice in ('1', '2', '3', '4'):
+            break
+        print_and_log(f"{Fore.RED}Invalid choice.{Style.RESET_ALL}")
+
+    if choice == '3':
+        return 'delete_folder'
+    if choice in ('1', '2'):
+        for existing, _ in conflicts:
+            try:
+                if choice == '1':
+                    backup_synced_subtitle(existing)
+                else:
+                    existing.unlink()
+            except OSError as e:
+                print_and_log(f"{acq_tag()} {Fore.RED}Could not replace {existing.name}: {e}{Style.RESET_ALL}")
+        print_and_log(f"{acq_tag()} {Fore.GREEN}Replaced {len(conflicts)} existing subtitle(s) ({'backed up' if choice == '1' else 'deleted'}).{Style.RESET_ALL}")
+    state = load_replaced_state()
+    state['decisions'][key] = {'1': 'replace_backup', '2': 'replace_delete', '4': 'keep'}[choice]
+    save_replaced_state(state)
+    return 'continue'
+
+
 def extract_subtitles_from_predownloaded_folders(video_folder: Path, video_files: list):
     """
     Extract subtitles from SUBTITLES.S##.LANG folders/zips for episodes that need them.
@@ -3111,6 +3207,10 @@ def extract_subtitles_from_predownloaded_folders(video_folder: Path, video_files
 
             if not episode_dirs:
                 print_and_log(f"{acq_tag()} {Fore.YELLOW}No episode folders found in {subtitle_item.name}{Style.RESET_ALL}")
+
+            if episode_dirs and _resolve_replace_conflicts(subtitle_item, lang, episode_dirs, folder_season, video_folder, video_files) == 'delete_folder':
+                _delete_subtitle_folder_item(subtitle_item)
+                continue
 
             # Process each episode folder inside the subtitle folder
             for episode_folder in episode_dirs:
@@ -3841,10 +3941,8 @@ def process_folder(folder: Path, scanned_folders: set, jwt_token: str, skipped_m
     with LOG_FILE.open('a', encoding='utf-8') as f:
         f.write(f"\n=== Processing folder: {folder.name} ===\n")
     
-    # Check for subtitle folders ONCE per folder (series mode only)
-    if SERIES_MODE:
-        validate_subtitle_folders_in_directory(folder, video_files)
-   
+    # Subtitle folders are handled up front in main() so the user is not interrupted during downloads
+
     for i, video_file in enumerate(video_files, 1):
         all_languages_skipped = all(is_movie_language_skipped(video_file, lang) for lang in LANGUAGES)
         if all_languages_skipped:
@@ -4055,6 +4153,13 @@ def main():
             if video_files:
                 all_folders.append((folder, video_files))
     total_videos = sum(len(v) for _, v in all_folders) or 1
+    if SERIES_MODE:
+        folders_with_subs = [(f, v) for f, v in all_folders if any(
+            re.match(r'subtitles\.s\d{1,2}(\.|$)', item.name, re.IGNORECASE) for item in f.iterdir())]
+        if folders_with_subs:
+            print_and_log(f"{acq_tag()} {Fore.CYAN}Subtitle folders found in {len(folders_with_subs)} of {len(all_folders)} season folder(s). Handling all of them before any downloads start...{Style.RESET_ALL}")
+        for folder, video_files in folders_with_subs:
+            validate_subtitle_folders_in_directory(folder, video_files)
     idx = 1
     for folder, video_files in all_folders:
         processed = process_folder(folder, scanned_folders, jwt_token, skipped_movies, idx_offset=idx-1, total_videos=total_videos)

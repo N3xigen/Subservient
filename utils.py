@@ -624,6 +624,7 @@ def get_skip_dirs_from_config(config_path=None):
     elif 'extras' not in skip_dirs:
         skip_dirs.add('extras')
     
+    skip_dirs.add(REPLACED_SUBTITLES_DIRNAME)
     return skip_dirs
 
 def find_videos_in_directory(directory, config_path=None):
@@ -2494,3 +2495,158 @@ def commit_remux(temp_path, original_path, final_path):
 
 def has_free_space(directory, needed_bytes):
     return shutil.disk_usage(directory).free > needed_bytes * 1.05
+
+
+# ============================================================================
+# Loosely named external subtitles (e.g. "<video>-RESYNC.eng.srt")
+# ============================================================================
+
+# Between the video name and the language tag only a short, purely alphabetic tag (e.g. "-RESYNC") is tolerated.
+_LOOSE_EXTRA_RE = re.compile(r'^[-_. ][A-Za-z]{1,10}$')
+_LOOSE_EXTRA_BLOCKED = {'forced', 'drift', 'failed', 'sdh', 'hi', 'cc'}
+
+
+def _language_tag_aliases(lang):
+    """All filename language tags for a language: 'nl' -> {'nl', 'dut', 'nld'}."""
+    lang = lang.lower()
+    aliases = {lang}
+    if lang in LANG_2TO3_PREFERRED:
+        aliases.add(LANG_2TO3_PREFERRED[lang])
+    aliases.update(code for code, two in LANG_3TO2_MAP.items() if two == lang)
+    return aliases
+
+
+def find_loose_subtitle_candidates(video_path, languages, all_video_stems=()):
+    """
+    Find external subtitles that clearly belong to this video and language but are not named
+    '<video>.<lang>.srt'. A candidate must start with the complete video name, followed by at most a short
+    alphabetic tag (e.g. '-RESYNC') and a language tag ('en', 'eng', ...) at the end.
+    Subservient's own working files (numbered/DRIFT/FAILED/forced) never qualify.
+    Returns {lang: [Path, ...]} for languages that have no correctly named subtitle yet.
+    """
+    video_path = Path(video_path)
+    stem = video_path.stem
+    stem_lower = stem.lower()
+    result = {}
+    try:
+        srt_files = [f for f in video_path.parent.iterdir() if f.is_file() and f.suffix.lower() == '.srt']
+    except OSError:
+        return result
+    # If another video's name starts with this video's name, its subtitles must not be claimed by this video
+    longer_stems = [s.lower() for s in all_video_stems if len(s) > len(stem) and s.lower().startswith(stem_lower)]
+    sxxexx = extract_sxxexx_code(video_path.name)
+
+    for lang in languages:
+        lang_lower = lang.lower()
+        if (video_path.parent / f"{stem}.{lang_lower}.srt").exists():
+            continue
+        if sxxexx and sxxexx.lower() not in stem_lower and (video_path.parent / f"{stem}.{sxxexx}.{lang_lower}.srt").exists():
+            continue
+        aliases = _language_tag_aliases(lang_lower)
+        matches = []
+        for srt in srt_files:
+            name_lower = srt.name.lower()
+            if not name_lower.startswith(stem_lower) or any(name_lower.startswith(s) for s in longer_stems):
+                continue
+            extra, dot, tag = srt.name[len(stem):-4].rpartition('.')
+            if not dot or tag.lower() not in aliases:
+                continue
+            if extra:
+                if not _LOOSE_EXTRA_RE.match(extra) or extra[1:].lower() in _LOOSE_EXTRA_BLOCKED:
+                    continue
+            elif tag.lower() == lang_lower:
+                continue
+            matches.append(srt)
+        if matches:
+            result[lang_lower] = matches
+    return result
+
+
+def plan_loose_subtitle_renames(video_files, languages):
+    """
+    Returns (renames, ambiguous). renames: [(source, target, lang)] where exactly one candidate exists for a
+    video+language. ambiguous: [(video, lang, [candidates])] where several candidates compete and nothing is renamed.
+    """
+    stems = [Path(v).stem for v in video_files]
+    renames, ambiguous = [], []
+    for video in video_files:
+        video = Path(video)
+        for lang, candidates in find_loose_subtitle_candidates(video, languages, stems).items():
+            if len(candidates) == 1:
+                renames.append((candidates[0], video.with_name(f"{video.stem}.{lang}.srt"), lang))
+            else:
+                ambiguous.append((video, lang, candidates))
+    return renames, ambiguous
+
+
+# ============================================================================
+# Replaced-subtitle backups (subtitle folder replaces already synchronized subtitles)
+# ============================================================================
+
+REPLACED_SUBTITLES_DIRNAME = "replaced-subtitles-during-subservient-run"
+_REPLACED_STATE_FILE = Path(__file__).resolve().parent / ".replaced_subtitles_state.json"
+
+
+def load_replaced_state():
+    """State shared between acquisition and synchronisation: {'decisions': {folder: action}, 'backups': [dir, ...]}."""
+    import json
+    state = {'decisions': {}, 'backups': []}
+    try:
+        data = json.loads(_REPLACED_STATE_FILE.read_text(encoding='utf-8'))
+        state['decisions'] = dict(data.get('decisions', {}))
+        state['backups'] = list(data.get('backups', []))
+    except (OSError, ValueError):
+        pass
+    return state
+
+
+def save_replaced_state(state):
+    import json
+    try:
+        _REPLACED_STATE_FILE.write_text(json.dumps(state, indent=2), encoding='utf-8')
+    except OSError:
+        pass
+
+
+def clear_replaced_state():
+    try:
+        _REPLACED_STATE_FILE.unlink()
+    except OSError:
+        pass
+
+
+def backup_synced_subtitle(subtitle_path):
+    """Move a synchronized subtitle into the replaced-subtitles folder next to it and register that folder."""
+    import datetime
+    subtitle_path = Path(subtitle_path)
+    backup_dir = subtitle_path.parent / REPLACED_SUBTITLES_DIRNAME
+    backup_dir.mkdir(exist_ok=True)
+    destination = backup_dir / subtitle_path.name
+    if destination.exists():
+        destination = backup_dir / f"{subtitle_path.stem}.backup_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}{subtitle_path.suffix}"
+    shutil.move(str(subtitle_path), str(destination))
+    state = load_replaced_state()
+    if str(backup_dir) not in state['backups']:
+        state['backups'].append(str(backup_dir))
+        save_replaced_state(state)
+    return destination
+
+
+def restore_missing_replaced_subtitles():
+    """
+    Put a backed-up subtitle back when its replacement never materialised (the video has no subtitle
+    with that name anymore). Returns the list of restored file names.
+    """
+    restored = []
+    for backup_dir in load_replaced_state()['backups']:
+        backup_dir = Path(backup_dir)
+        if not backup_dir.is_dir():
+            continue
+        for backed_up in sorted(backup_dir.glob('*.srt')):
+            if '.backup_' in backed_up.name:
+                continue
+            target = backup_dir.parent / backed_up.name
+            if not target.exists():
+                shutil.move(str(backed_up), str(target))
+                restored.append(target.name)
+    return restored

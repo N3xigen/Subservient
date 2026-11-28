@@ -305,7 +305,8 @@ from utils import (ASCII_ART, clear_and_print_ascii, map_lang_3to2,
                    trim_movie_name, scan_subtitle_coverage, display_coverage_results,
                    get_skip_dirs_from_config, make_drift_metadata_key,
                    save_drift_subtitle_metadata, load_drift_subtitle_metadata,
-                   clean_drift_subtitle_metadata)
+                   clean_drift_subtitle_metadata, load_replaced_state, clear_replaced_state,
+                   restore_missing_replaced_subtitles)
 
 init(autoreset=True)
 
@@ -4453,7 +4454,43 @@ if drift_marked:
     os.system(f'python "{os.path.join(script_dir, "acquisition.py")}"')
     sys.exit(0)
 
-print_and_log(f"\n{sync_tag()} {Fore.CYAN}Checking internal subtitle cleanup requirements...{Style.RESET_ALL}")
+def handle_replaced_subtitle_backups():
+    """End of run: restore backups whose replacement failed, then let the user keep or delete the backup folders."""
+    state = load_replaced_state()
+    backups = [Path(b) for b in state['backups'] if Path(b).is_dir()]
+    if not backups:
+        clear_replaced_state()
+        return
+    restored = restore_missing_replaced_subtitles()
+    if restored:
+        print_and_log(f"\n{sync_tag()} {Fore.YELLOW}Restored {len(restored)} previous subtitle(s) because their replacement did not succeed:{Style.RESET_ALL}")
+        for name in restored:
+            print_and_log(f"   - {name}")
+    backups = [b for b in backups if b.is_dir()]
+    clear_and_print_ascii(BANNER_LINE)
+    print_and_log(f"{sync_tag()} {Fore.CYAN}Subtitles were replaced by subtitle folders during this run. The previous subtitles were moved to:{Style.RESET_ALL}")
+    for b in backups:
+        count = len(list(b.glob('*.srt')))
+        print_and_log(f"   - {b} ({count} file(s))")
+    print_and_log("\n  1) Keep the backup folders (e.g. to check things manually)")
+    print_and_log("  2) Delete all backup folders")
+    while True:
+        choice = input_and_log("Choose an option (1-2): ").strip()
+        if choice in ('1', '2'):
+            break
+    if choice == '2':
+        for b in backups:
+            try:
+                shutil.rmtree(b)
+            except OSError as e:
+                print_and_log(f"{sync_tag()} {Fore.RED}Could not delete {b}: {e}{Style.RESET_ALL}")
+        print_and_log(f"{sync_tag()} {Fore.GREEN}Backup folders deleted.{Style.RESET_ALL}")
+    else:
+        print_and_log(f"{sync_tag()} {Fore.GREEN}Backup folders kept.{Style.RESET_ALL}")
+    clear_replaced_state()
+
+handle_replaced_subtitle_backups()
+
 
 if PRESERVE_UNWANTED_SUBTITLES:
     print_and_log(f"{sync_tag()} {Fore.GREEN}Skipping internal subtitle cleanup - preserve_unwanted_subtitles is enabled{Style.RESET_ALL}")

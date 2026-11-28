@@ -44,7 +44,7 @@ import json
 import pycountry
 import threading
 import time
-from utils import ASCII_ART, clear_and_print_ascii, map_lang_3to2, get_skip_dirs_from_config, LANG_2TO3_PREFERRED, lang_in_list, fix_permissions_proactively, ensure_file_writable, ensure_directory_writable, select_audio_tracks, resolve_audio_default, check_remux_result, commit_remux
+from utils import ASCII_ART, clear_and_print_ascii, map_lang_3to2, get_skip_dirs_from_config, LANG_2TO3_PREFERRED, lang_in_list, fix_permissions_proactively, ensure_file_writable, ensure_directory_writable, select_audio_tracks, resolve_audio_default, check_remux_result, commit_remux, plan_loose_subtitle_renames
 
 SNAPSHOT_DIR = Path(__file__).parent.resolve()
 BANNER_LINE = f"                   {Style.BRIGHT}{Fore.RED}[Phase 2/4]{Style.RESET_ALL} Subtitle Extraction"
@@ -1816,31 +1816,65 @@ anchor_dir = get_subservient_anchor()
 os.chdir(anchor_dir)
 __file__ = str((anchor_dir / Path(__file__).name).resolve())
 
-def process_directory(root_path):
-    """Process all video files in directory and extract their internal subtitles."""
+def collect_video_folders(root_path):
+    """Return [(folder, video_files)] for the anchor folder itself, or for all subfolders that contain videos."""
     anchor_videos = get_video_files_for_folder(root_path)
     if anchor_videos:
-        total_movies = len(anchor_videos)
-        idx = 1
-        for video_file in anchor_videos:
+        return [(Path(root_path), anchor_videos)]
+    all_folders = []
+    skip_dirs = get_skip_dirs_from_config()
+    for dirpath, dirnames, filenames in os.walk(root_path):
+        dirnames[:] = [d for d in dirnames if d.lower() not in skip_dirs]
+        folder = Path(dirpath)
+        video_files = get_video_files_for_folder(folder)
+        if video_files:
+            all_folders.append((folder, video_files))
+    return all_folders
+
+
+def offer_loose_subtitle_renames(all_folders):
+    """Detect subtitles like '<video>-RESYNC.eng.srt' and, after one confirmation, rename them to '<video>.en.srt'."""
+    languages = WANTED_LANGUAGES or []
+    renames, ambiguous = [], []
+    for _, video_files in all_folders:
+        r, a = plan_loose_subtitle_renames(video_files, languages)
+        renames.extend(r)
+        ambiguous.extend(a)
+    for video, lang, candidates in ambiguous:
+        print_and_log(f"{ext_tag()} {Fore.YELLOW}Several possible {lang.upper()} subtitles for {video.name}, leaving them untouched: {', '.join(c.name for c in candidates)}{Style.RESET_ALL}")
+    if not renames:
+        return
+    print_and_log(f"\n{ext_tag()} {Fore.YELLOW}Found {len(renames)} existing subtitle(s) whose name differs slightly from the video name:{Style.RESET_ALL}")
+    for src, dst, _ in renames[:5]:
+        print_and_log(f"  {src.name}\n    -> {dst.name}")
+    if len(renames) > 5:
+        print_and_log(f"  ... and {len(renames) - 5} more")
+    print_and_log("Without renaming they are not recognised and would be removed during cleanup.")
+    answer = input("Rename them to the standard format? (Y/n): ").strip().lower()
+    log(f"Rename loose subtitles prompt: {answer or 'y'}")
+    if answer in ('n', 'no'):
+        return
+    done = 0
+    for src, dst, _ in renames:
+        try:
+            if not dst.exists():
+                src.rename(dst)
+                done += 1
+        except OSError as e:
+            print_and_log(f"{ext_tag()} {Fore.RED}Could not rename {src.name}: {e}{Style.RESET_ALL}")
+    print_and_log(f"{ext_tag()} {Fore.GREEN}Renamed {done} subtitle(s).{Style.RESET_ALL}")
+
+
+def process_directory(root_path):
+    """Process all video files in directory and extract their internal subtitles."""
+    all_folders = collect_video_folders(root_path)
+    offer_loose_subtitle_renames(all_folders)
+    total_movies = sum(len(v) for _, v in all_folders) or 1
+    idx = 1
+    for folder, video_files in all_folders:
+        for video_file in video_files:
             extract_subtitles(video_file, idx, total_movies)
             idx += 1
-    else:
-        all_folders = []
-        skip_dirs = get_skip_dirs_from_config()
-        
-        for dirpath, dirnames, filenames in os.walk(root_path):
-            dirnames[:] = [d for d in dirnames if d.lower() not in skip_dirs]
-            folder = Path(dirpath)
-            video_files = get_video_files_for_folder(folder)
-            if video_files:
-                all_folders.append((folder, video_files))
-        total_movies = sum(len(v) for _, v in all_folders) or 1
-        idx = 1
-        for folder, video_files in all_folders:
-            for video_file in video_files:
-                extract_subtitles(video_file, idx, total_movies)
-                idx += 1
     if missing_subs_list:
         print_and_log(f"\n{ext_tag()} {Fore.YELLOW}Summary: The following files are missing required subtitles:{Style.RESET_ALL}")
         for entry in missing_subs_list:

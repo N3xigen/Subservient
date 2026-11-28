@@ -1732,6 +1732,10 @@ def main():
                     continue
             
             # Read and increment run_counter
+            try:
+                utils.clear_replaced_state()
+            except Exception:
+                pass
             main_config_path = main_subservient_dir / '.config'
             run_counter = 1
             
